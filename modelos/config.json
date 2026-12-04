@@ -1,0 +1,42 @@
+{
+  "modelo": "modelo.tflite",
+  "modelos_comparar": [
+    "modelo.tflite",
+    "modelo_q.tflite",
+    "modelo_base.tflite"
+  ],
+  "nombre": "CNN mejorada EuroSAT RGB (10 clases) · PRUEBA LOCAL",
+  "clases": [
+    "AnnualCrop",
+    "Forest",
+    "HerbaceousVegetation",
+    "Highway",
+    "Industrial",
+    "Pasture",
+    "PermanentCrop",
+    "Residential",
+    "River",
+    "SeaLake"
+  ],
+  "clases_es": [
+    "Cultivo anual",
+    "Bosque",
+    "Vegetación herbácea",
+    "Carretera",
+    "Industrial",
+    "Pastizal",
+    "Cultivo permanente",
+    "Residencial",
+    "Río",
+    "Mar o lago"
+  ],
+  "tam_imagen": 64,
+  "media": 0.0,
+  "desviacion": 1.0,
+  "umbral": 0.7,
+  "metricas": {
+    "exactitud_prueba": 0.8607,
+    "exactitud_base": 0.5286,
+    "nota": "modelos de prueba entrenados fuera de Colab con ~1300 imágenes"
+  }
+}
