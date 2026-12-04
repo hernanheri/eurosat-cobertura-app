@@ -74,10 +74,14 @@ public class Clasificador {
     public final long bytes;
     private final Interpreter interprete;
     private final int nClases;
+    /** Mediciones de rendimiento (Fase 6): carga del modelo, primera inferencia y promedio de las siguientes. */
+    public double msCarga, msPrimera = -1, msSiguientesTotal;
+    public int nSiguientes;
 
     public Clasificador(Context c, Config cfg, String archivo) throws Exception {
         this.cfg = cfg;
         this.archivo = archivo;
+        long t0 = System.nanoTime();
         byte[] datos = leerAsset(c, archivo);
         this.bytes = datos.length;
         ByteBuffer buf = ByteBuffer.allocateDirect(datos.length).order(ByteOrder.nativeOrder());
@@ -93,7 +97,10 @@ public class Clasificador {
         if (nClases != cfg.clases.length)
             throw new IllegalStateException(archivo + " tiene " + nClases + " salidas y config.json "
                     + cfg.clases.length + " clases");
+        msCarga = (System.nanoTime() - t0) / 1e6;
     }
+
+    public double msSiguientesPromedio() { return nSiguientes == 0 ? -1 : msSiguientesTotal / nSiguientes; }
 
     /** Recorte cuadrado central (para no deformar la imagen). */
     public static Bitmap cuadrado(Bitmap b) {
@@ -125,6 +132,8 @@ public class Clasificador {
         interprete.run(x, y);
         Resultado r = new Resultado();
         r.ms = (System.nanoTime() - t0) / 1e6;
+        if (msPrimera < 0) msPrimera = r.ms;
+        else { msSiguientesTotal += r.ms; nSiguientes++; }
         r.modelo = archivo;
         r.probabilidades = softmaxSiHaceFalta(y[0]);
         for (int k = 1; k < nClases; k++) if (r.probabilidades[k] > r.probabilidades[r.mejor]) r.mejor = k;

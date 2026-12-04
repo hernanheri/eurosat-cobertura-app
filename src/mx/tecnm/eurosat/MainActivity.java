@@ -3,7 +3,9 @@ package mx.tecnm.eurosat;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -14,14 +16,19 @@ import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.ExifInterface;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Html;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -32,8 +39,13 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.text.SimpleDateFormat;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
@@ -65,6 +77,20 @@ public class MainActivity extends Activity {
     private Switch swCuantizado;
     private ScrollView scroll;
 
+    // Historial y envío al nodo de niebla (app web)
+    static final String SERVIDOR_POR_DEFECTO = "https://eurosat-cobertura-web.onrender.com";
+    private Historial historial;
+    private SharedPreferences prefs;
+    private EditText edParcela, edServidor;
+    private TextView txtEstadoEnvio, txtMediciones;
+    private LinearLayout listaHistorial;
+    private boolean nuevoDiagnostico;                 // solo se guarda una vez por imagen nueva
+    private Double latActual, lonActual;
+    private final ExecutorService fondo = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private ConnectivityManager.NetworkCallback alVolverRed;
+    private boolean enviando;
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -83,11 +109,15 @@ public class MainActivity extends Activity {
             mostrarError("No se pudo cargar el modelo", e);
             return;
         }
+        prefs = getSharedPreferences("ajustes", MODE_PRIVATE);
+        historial = new Historial(this);
         setContentView(construirPantalla());
+        pintarHistorial();
+        vigilarRed();
         Intent in = getIntent();
         if (Intent.ACTION_SEND.equals(in.getAction())) {
             Uri u = in.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (u != null) { origen = "Imagen compartida"; cargarUri(u); }
+            if (u != null) { origen = "Imagen compartida"; latActual = lonActual = null; nuevoDiagnostico = true; cargarUri(u); }
         }
     }
 
@@ -96,6 +126,16 @@ public class MainActivity extends Activity {
         super.onDestroy();
         if (principal != null) principal.cerrar();
         if (cuantizado != null) cuantizado.cerrar();
+        if (alVolverRed != null)
+            try { ((ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(alVolverRed); }
+            catch (Exception ignorada) { }
+        fondo.shutdown();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (historial != null) enviarPendientes(true);
     }
 
     // ------------------------------------------------------------------ pantalla
@@ -140,6 +180,10 @@ public class MainActivity extends Activity {
                 + "de 640 m × 640 m, la misma escala de EuroSAT. Galería: capturas de mapas satelitales.", 12, SUAVE, false);
         ayuda.setPadding(0, dp(10), 0, 0);
         t1.addView(ayuda);
+        t1.addView(subtitulo("Parcela (opcional)"));
+        edParcela = campo("Ej. Ejido La Lima, parcela 3", prefs.getString("parcela", ""));
+        edParcela.setOnFocusChangeListener((v, f) -> { if (!f) prefs.edit().putString("parcela", edParcela.getText().toString().trim()).apply(); });
+        t1.addView(edParcela);
         t1.addView(subtitulo("O prueba con un ejemplo de EuroSAT"));
         t1.addView(construirEjemplos());
 
@@ -197,7 +241,31 @@ public class MainActivity extends Activity {
             tarjetaResultado.addView(cmp, lc);
         }
 
-        // 3 · Ajustes
+        // 3 · Historial (se guarda en el teléfono y se envía a la app web cuando hay red)
+        LinearLayout th = tarjeta(cuerpo);
+        th.addView(titulo("3 · Historial"));
+        txtEstadoEnvio = texto("", 13, SUAVE, false);
+        th.addView(txtEstadoEnvio);
+        LinearLayout bh = new LinearLayout(this);
+        bh.setOrientation(LinearLayout.HORIZONTAL);
+        bh.setPadding(0, dp(10), 0, 0);
+        Button enviar = boton("Enviar ahora", true);
+        enviar.setOnClickListener(v -> enviarPendientes(false));
+        Button borrar = boton("Borrar", false);
+        borrar.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("¿Borrar el historial del teléfono?")
+                .setMessage("Se borran los diagnósticos guardados en este teléfono. Los que ya se enviaron siguen en la app web.")
+                .setPositiveButton("Borrar", (d, w) -> { historial.borrarTodo(); pintarHistorial(); })
+                .setNegativeButton("Cancelar", null).show());
+        bh.addView(enviar, new LinearLayout.LayoutParams(0, dp(44), 2));
+        View eh = new View(this);
+        bh.addView(eh, new LinearLayout.LayoutParams(dp(10), 1));
+        bh.addView(borrar, new LinearLayout.LayoutParams(0, dp(44), 1));
+        th.addView(bh);
+        listaHistorial = vertical();
+        listaHistorial.setPadding(0, dp(6), 0, 0);
+        th.addView(listaHistorial);
+
+        // 4 · Ajustes
         LinearLayout t3 = tarjeta(cuerpo);
         t3.addView(titulo("Ajustes"));
         txtUmbral = texto("", 14, TEXTO, false);
@@ -225,17 +293,37 @@ public class MainActivity extends Activity {
             swCuantizado.setOnCheckedChangeListener((v, c) -> { if (imagenActual != null) clasificar(); });
             t3.addView(swCuantizado);
         }
+        t3.addView(subtitulo("Servidor (app web, nodo de niebla)"));
+        edServidor = campo(SERVIDOR_POR_DEFECTO, prefs.getString("servidor", SERVIDOR_POR_DEFECTO));
+        edServidor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        edServidor.setOnFocusChangeListener((v, f) -> { if (!f) guardarServidor(); });
+        t3.addView(edServidor);
+        TextView ayudaSrv = texto("En la red local escribe la IP de la computadora, por ejemplo http://192.168.1.70:8000. "
+                + "Sin red, los diagnósticos se quedan pendientes y se envían solos cuando vuelve la conexión.", 12, SUAVE, false);
+        ayudaSrv.setPadding(0, dp(6), 0, 0);
+        t3.addView(ayudaSrv);
+        Button medir = boton("Medir tiempos con el servidor", false);
+        medir.setOnClickListener(v -> medirServidor());
+        LinearLayout.LayoutParams lmd = new LinearLayout.LayoutParams(-1, dp(44));
+        lmd.topMargin = dp(10);
+        t3.addView(medir, lmd);
+        t3.addView(subtitulo("Rendimiento en este teléfono"));
+        txtMediciones = texto("", 12, TEXTO, false);
+        txtMediciones.setLineSpacing(0, 1.2f);
+        t3.addView(txtMediciones);
+        pintarMediciones(null);
+
         TextView info = texto("Modelo: " + cfg.nombre + "\nArchivo principal: " + principal.archivo + " ("
                 + kb(principal.bytes) + ")", 12, SUAVE, false);
         info.setPadding(0, dp(8), 0, 0);
         t3.addView(info);
 
-        // 4 · Acerca de
+        // 5 · Acerca de
         LinearLayout t4 = tarjeta(cuerpo);
         t4.addView(titulo("Sobre el modelo"));
         TextView ac = texto("", 13, TEXTO, false);
-        ac.setText(Html.fromHtml("Red neuronal convolucional de 3 bloques (24 234 parámetros) que clasifica una "
-                + "imagen satelital en 10 coberturas del suelo.<br><br>"
+        ac.setText(Html.fromHtml("<b>" + cfg.nombre + "</b>: red neuronal convolucional que clasifica una "
+                + "imagen satelital en 10 coberturas del suelo. Corre en el teléfono, sin internet.<br><br>"
                 + "<b>En el teléfono se usa el modelo RGB</b> porque el mapa satelital solo trae rojo, verde y azul. "
                 + "El modelo multiespectral (bandas B4–B8 y NDVI) se evalúa en Colab y en la app web.<br><br>"
                 + "<b>Mapa satelital:</b> mosaico Sentinel-2 cloudless 2025 de EOX (s2maps.eu, licencia CC BY-NC-SA 4.0, "
@@ -244,7 +332,9 @@ public class MainActivity extends Activity {
                 + "puede quedar mezclada con lo que la rodea.<br><br>"
                 + "<b>Limitaciones:</b> se entrenó con imágenes de Europa. Los cultivos de la Huasteca Potosina "
                 + "(maíz, caña) pueden verse distintos. Clasificar el mapa necesita internet; los ejemplos y la "
-                + "galería funcionan sin conexión."));
+                + "galería funcionan sin conexión.<br><br>"
+                + "<b>Privacidad:</b> la imagen nunca sale del teléfono. Al servidor solo se envían el diagnóstico, "
+                + "la parcela que escribas, el modelo y, si usaste el mapa, las coordenadas del recuadro."));
         ac.setLineSpacing(0, 1.2f);
         t4.addView(ac);
         TextView cred = texto("Datos: EuroSAT (Helber et al., 2019, licencia MIT) · Proyecto integrador, Tema 5 · TecNM",
@@ -285,7 +375,7 @@ public class MainActivity extends Activity {
                 t.setMaxLines(2);
                 celda.addView(t, new LinearLayout.LayoutParams(dp(76), -2));
                 celda.setPadding(0, 0, dp(6), 0);
-                celda.setOnClickListener(v -> { imagenActual = bm; origen = "Ejemplo de EuroSAT (no usado al entrenar)"; clasificar(); });
+                celda.setOnClickListener(v -> { imagenActual = bm; origen = "Ejemplo de EuroSAT: " + a; latActual = lonActual = null; nuevoDiagnostico = true; clasificar(); });
                 fila.addView(celda);
             } catch (Exception ignorada) { }
         }
@@ -333,6 +423,13 @@ public class MainActivity extends Activity {
         java.util.Arrays.sort(orden, (a, b) -> Float.compare(p[b], p[a]));
         for (int i : orden) barras.addView(barra(cfg.clasesEs[i], p[i], color(cfg.clases[i])));
         txtModelo.setText(String.format(Locale.US, "%s · %.1f ms en este teléfono", r.modelo, r.ms));
+        if (nuevoDiagnostico) {
+            nuevoDiagnostico = false;
+            historial.agregar(cfg, r, umbral, edParcela.getText().toString(), origenCorto(), latActual, lonActual);
+            pintarHistorial();
+            enviarPendientes(true);
+        }
+        pintarMediciones(null);
         // Bajar hasta el resultado (la tarjeta está dentro de "cuerpo", que está dentro del ScrollView)
         scroll.post(() -> scroll.smoothScrollTo(0,
                 ((View) tarjetaResultado.getParent()).getTop() + tarjetaResultado.getTop()));
@@ -386,9 +483,14 @@ public class MainActivity extends Activity {
         if (pedido == PEDIR_MAPA && MapaActivity.recorte != null) {
             imagenActual = MapaActivity.recorte;
             origen = MapaActivity.descripcion;
+            latActual = Math.round(MapaActivity.latRecorte * 1e4) / 1e4;    // ~10 m: basta para ubicar la parcela
+            lonActual = Math.round(MapaActivity.lonRecorte * 1e4) / 1e4;
+            nuevoDiagnostico = true;
             clasificar();
         } else if (pedido == PEDIR_GALERIA && datos.getData() != null) {
             origen = "Imagen de la galería";
+            latActual = lonActual = null;
+            nuevoDiagnostico = true;
             cargarUri(datos.getData());
         }
     }
@@ -425,6 +527,185 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             mostrarError("No se pudo abrir la imagen", e);
         }
+    }
+
+    // ------------------------------------------------------------------ historial y envío (Fase 6)
+
+    private String origenCorto() {
+        if (origen == null) return null;
+        if (origen.startsWith("Terreno")) return "mapa satelital";
+        if (origen.startsWith("Ejemplo de EuroSAT: ")) return "ejemplo " + origen.substring(20);
+        return origen.toLowerCase(new Locale("es"));
+    }
+
+    private String servidor() {
+        String s = edServidor != null ? edServidor.getText().toString().trim() : prefs.getString("servidor", SERVIDOR_POR_DEFECTO);
+        if (s.isEmpty()) s = SERVIDOR_POR_DEFECTO;
+        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://" + s;
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    private void guardarServidor() {
+        prefs.edit().putString("servidor", servidor()).apply();
+        enviarPendientes(true);
+    }
+
+    /** Cuando el teléfono recupera la red (por ejemplo, al quitar el modo avión) manda los pendientes. */
+    private void vigilarRed() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            alVolverRed = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network n) { ui.postDelayed(() -> enviarPendientes(true), 1500); }
+            };
+            cm.registerDefaultNetworkCallback(alVolverRed);
+        } catch (Exception ignorada) { }
+    }
+
+    private void enviarPendientes(boolean silencioso) {
+        if (enviando) return;
+        if (historial.pendientes() == 0) {
+            if (!silencioso) Toast.makeText(this, "No hay diagnósticos pendientes", Toast.LENGTH_SHORT).show();
+            pintarHistorial();
+            return;
+        }
+        enviando = true;
+        final String srv = servidor();
+        txtEstadoEnvio.setText("Enviando a " + srv + "…");
+        fondo.execute(() -> {
+            Historial.Envio e = historial.enviarPendientes(srv);
+            ui.post(() -> {
+                enviando = false;
+                if (e.ok) {
+                    prefs.edit().putString("ultimo_envio", new SimpleDateFormat("dd/MM HH:mm", Locale.US).format(new java.util.Date())).apply();
+                    if (!silencioso || e.enviados > 0)
+                        Toast.makeText(this, String.format(Locale.US, "Enviados %d diagnósticos en %d ms", e.enviados, e.ms),
+                                Toast.LENGTH_SHORT).show();
+                } else if (!silencioso) {
+                    Toast.makeText(this, "No se pudo enviar: " + e.error, Toast.LENGTH_LONG).show();
+                }
+                prefs.edit().putString("ultimo_error", e.ok ? "" : e.error).apply();
+                pintarHistorial();
+            });
+        });
+    }
+
+    private void pintarHistorial() {
+        if (listaHistorial == null) return;
+        List<Historial.Registro> todos = historial.todos();
+        int pend = historial.pendientes();
+        String ultimo = prefs.getString("ultimo_envio", null), error = prefs.getString("ultimo_error", "");
+        StringBuilder sb = new StringBuilder();
+        sb.append(todos.size()).append(todos.size() == 1 ? " diagnóstico" : " diagnósticos").append(" en el teléfono · ");
+        sb.append(pend == 0 ? "todos enviados" : pend + (pend == 1 ? " pendiente" : " pendientes")).append(".");
+        if (ultimo != null) sb.append(" Último envío: ").append(ultimo).append(".");
+        if (pend > 0 && error != null && !error.isEmpty()) sb.append("\nSin conexión con el servidor; se reintentará solo.");
+        txtEstadoEnvio.setText(sb);
+        listaHistorial.removeAllViews();
+        int n = 0;
+        for (Historial.Registro r : todos) {
+            if (n++ == 15) break;
+            LinearLayout f = new LinearLayout(this);
+            f.setOrientation(LinearLayout.HORIZONTAL);
+            f.setGravity(Gravity.CENTER_VERTICAL);
+            f.setPadding(0, dp(8), 0, dp(8));
+            View c = new View(this);
+            c.setBackground(redondeado(r.concluyente ? color(r.clase) : GRIS, 4));
+            f.addView(c, new LinearLayout.LayoutParams(dp(12), dp(12)));
+            LinearLayout tx = vertical();
+            tx.setPadding(dp(10), 0, dp(6), 0);
+            tx.addView(texto(String.format(Locale.US, "%s · %.0f %%", r.concluyente ? r.claseEs : "No concluyente (" + r.claseEs + ")",
+                    r.probabilidad * 100), 14, r.concluyente ? TEXTO : SUAVE, true));
+            String fecha = r.fecha != null && r.fecha.length() >= 16 ? r.fecha.substring(8, 10) + "/" + r.fecha.substring(5, 7)
+                    + " " + r.fecha.substring(11, 16) : "";
+            tx.addView(texto(fecha + (r.parcela != null ? " · " + r.parcela : "") + (r.origen != null ? " · " + r.origen : ""),
+                    11, SUAVE, false));
+            f.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView est = texto(r.enviado ? "✓ enviado" : "pendiente", 11, r.enviado ? VERDE : Color.parseColor("#A06A00"), true);
+            f.addView(est);
+            listaHistorial.addView(f);
+            View linea = new View(this);
+            linea.setBackgroundColor(LINEA);
+            listaHistorial.addView(linea, new LinearLayout.LayoutParams(-1, 1));
+        }
+        if (todos.isEmpty())
+            listaHistorial.addView(texto("Cada imagen que clasifiques se guarda aquí, aunque no haya internet.", 12, SUAVE, false));
+    }
+
+    // ------------------------------------------------------------------ mediciones de rendimiento (Fase 6)
+
+    private void pintarMediciones(String servidorTexto) {
+        if (txtMediciones == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (Clasificador c : new Clasificador[]{principal, cuantizado}) {
+            if (c == null) continue;
+            sb.append(String.format(Locale.US, "<b>%s</b> (%s): carga %.1f ms", c.archivo, kb(c.bytes), c.msCarga));
+            sb.append(c.msPrimera < 0 ? " · todavía sin usar" : String.format(Locale.US, " · 1.ª inferencia %.1f ms", c.msPrimera));
+            if (c.nSiguientes > 0)
+                sb.append(String.format(Locale.US, " · siguientes %.2f ms (promedio de %d)", c.msSiguientesPromedio(), c.nSiguientes));
+            sb.append("<br>");
+        }
+        sb.append("Teléfono: ").append(Historial.dispositivo()).append(", Android ").append(android.os.Build.VERSION.RELEASE);
+        if (servidorTexto != null) sb.append("<br><br>").append(servidorTexto);
+        else if (prefs.getString("medicion_servidor", null) != null) sb.append("<br><br>").append(prefs.getString("medicion_servidor", ""));
+        txtMediciones.setText(Html.fromHtml(sb.toString()));
+    }
+
+    /** Manda la imagen actual 6 veces a POST /predecir: separa el tiempo de red del tiempo de cómputo del servidor. */
+    private void medirServidor() {
+        if (imagenActual == null) {
+            Toast.makeText(this, "Primero clasifica una imagen", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        guardarServidor();
+        final String srv = servidor();
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        Bitmap.createScaledBitmap(Clasificador.cuadrado(imagenActual), cfg.tam, cfg.tam, true)
+                .compress(Bitmap.CompressFormat.PNG, 100, png);
+        final byte[] datos = png.toByteArray();
+        pintarMediciones("Midiendo con " + srv + "… (si el servidor de Render estaba dormido, la primera tarda ~1 min)");
+        fondo.execute(() -> {
+            String salida;
+            try {
+                double[] total = new double[6], servidor = new double[6], computo = new double[6];
+                for (int i = 0; i < 6; i++) {
+                    String limite = "----cobertura" + System.nanoTime();
+                    long t0 = System.nanoTime();
+                    String resp = Historial.pedir(srv + "/predecir", "POST", "multipart/form-data; boundary=" + limite,
+                            Historial.multipart(limite, datos, "umbral", String.valueOf(umbral)), 90000);
+                    total[i] = (System.nanoTime() - t0) / 1e6;
+                    org.json.JSONObject j = new org.json.JSONObject(resp);
+                    servidor[i] = j.getDouble("ms_total");
+                    computo[i] = j.getDouble("ms_inferencia");
+                }
+                double t = 0, s = 0, c = 0;
+                for (int i = 1; i < 6; i++) { t += total[i]; s += servidor[i]; c += computo[i]; }
+                salida = String.format(Locale.US, "<b>Servidor</b> %s<br>1.ª petición: %.0f ms (servidor %.1f ms)<br>"
+                                + "Siguientes (promedio de 5): total %.0f ms = red %.0f ms + servidor %.1f ms "
+                                + "(de ellos, inferencia %.1f ms)", srv, total[0], servidor[0], t / 5, (t - s) / 5, s / 5, c / 5);
+                prefs.edit().putString("medicion_servidor", salida).apply();
+            } catch (Exception e) {
+                salida = "<b>No se pudo medir con el servidor:</b> " + e.getMessage();
+            }
+            final String fs = salida;
+            ui.post(() -> pintarMediciones(fs));
+        });
+    }
+
+    private EditText campo(String pista, String valor) {
+        EditText e = new EditText(this);
+        e.setHint(pista);
+        e.setText(valor);
+        e.setSingleLine(true);
+        e.setTextSize(14);
+        e.setTextColor(TEXTO);
+        e.setHintTextColor(GRIS);
+        GradientDrawable g = redondeado(Color.WHITE, 8);
+        g.setStroke(dp(1), LINEA);
+        e.setBackground(g);
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        return e;
     }
 
     // ------------------------------------------------------------------ ayudantes de interfaz

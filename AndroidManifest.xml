@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="mx.tecnm.eurosat"
-    android:versionCode="2"
-    android:versionName="1.1">
+    android:versionCode="3"
+    android:versionName="1.2">
 
     <!-- Mapa satelital (teselas Sentinel-2 cloudless de EOX) y "Mi ubicación" -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Saber cuándo vuelve la red para mandar los diagnósticos pendientes -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
@@ -15,6 +17,7 @@
         android:icon="@drawable/ic_launcher"
         android:theme="@style/Tema"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:extractNativeLibs="true">
         <activity
             android:name=".MainActivity"

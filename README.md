@@ -23,7 +23,11 @@ App web: <https://eurosat-cobertura-web.onrender.com>
 - **10 ejemplos de EuroSAT** incluidos para probar sin buscar imágenes.
 - Muestra la imagen, lo que ve la red (64 × 64), la clase, la confianza con la marca del **umbral**
   ("No concluyente" si queda por debajo) y la probabilidad de las 10 clases.
-- **Ajustes:** cambiar el umbral y usar el modelo **cuantizado**. El botón **Comparar** corre los dos modelos
+- **Parcela e historial:** cada diagnóstico se guarda en el teléfono con fecha, parcela, clase, confianza,
+  modelo, tiempo y coordenadas (si vino del mapa). Funciona **sin internet**: los pendientes se mandan solos a
+  `POST /resultados` de la app web cuando vuelve la red (o con **Enviar ahora**), sin duplicar.
+- **Ajustes:** servidor de la app web, **Medir tiempos con el servidor** (separa red y servidor),
+  **Rendimiento en este teléfono** (carga, 1.ª inferencia y siguientes), cambiar el umbral y usar el modelo **cuantizado**. El botón **Comparar** corre los dos modelos
   20 veces y muestra tamaño, clase y tiempo promedio en ese teléfono.
 
 ## Compilar
@@ -85,3 +89,17 @@ la hace la capa `Rescaling` que va dentro del modelo.
 
 Sentinel-2 cloudless 2025 by EOX IT Services GmbH (<https://s2maps.eu>), licencia CC BY-NC-SA 4.0
 (contiene datos Copernicus Sentinel modificados). Uso escolar, no comercial.
+
+## Requisito de Kotlin
+
+Los lineamientos piden Kotlin; esta app está en **Java** porque se compila sin Gradle (`build.sh`). La lógica
+es la misma y LiteRT tiene la misma API en los dos lenguajes. Si se exige Kotlin, se puede convertir con
+Android Studio (Code → Convert Java File to Kotlin File).
+
+## Declaración de uso de IA
+
+| Herramienta | Modelo | Dónde se usó | Para qué | % aprox. |
+|---|---|---|---|---|
+| Claude Code (Anthropic) | Claude Opus | `src/`, `AndroidManifest.xml`, `build.sh`, `res/` | generar y depurar la app, mapa satelital, historial y sincronización | _por definir_ |
+
+Evidencia: historial de commits de este repositorio. El equipo probó la app en un Galaxy S8 y revisó el código.

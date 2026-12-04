@@ -58,6 +58,7 @@ public class MapaActivity extends Activity {
     /** Imagen recortada que se devuelve a MainActivity (un Bitmap pequeño, ~72 × 72 px). */
     static Bitmap recorte;
     static String descripcion;
+    static double latRecorte, lonRecorte;
 
     private static final String CAPA = "s2cloudless-2025_3857";
     private static final String URL_TESELA = "https://tiles.maps.eox.at/wmts/1.0.0/" + CAPA + "/default/g/%d/%d/%d.jpg";
@@ -432,6 +433,8 @@ public class MapaActivity extends Activity {
                 Bitmap b = recortar(mx, my, ladoMundo(lat));
                 ui.post(() -> {
                     recorte = b;
+                    latRecorte = lat;
+                    lonRecorte = lon;
                     descripcion = String.format(Locale.US, "Terreno en %.5f, %.5f · 640 m × 640 m · Sentinel-2 cloudless 2025 (EOX)",
                             lat, lon);
                     setResult(RESULT_OK);
