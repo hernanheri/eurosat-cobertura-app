@@ -297,6 +297,8 @@ public class MainActivity extends Activity {
         edServidor = campo(SERVIDOR_POR_DEFECTO, prefs.getString("servidor", SERVIDOR_POR_DEFECTO));
         edServidor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         edServidor.setOnFocusChangeListener((v, f) -> { if (!f) guardarServidor(); });
+        edServidor.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        edServidor.setOnEditorActionListener((v, accion, e) -> { edServidor.clearFocus(); guardarServidor(); return false; });
         t3.addView(edServidor);
         TextView ayudaSrv = texto("En la red local escribe la IP de la computadora, por ejemplo http://192.168.1.70:8000. "
                 + "Sin red, los diagnósticos se quedan pendientes y se envían solos cuando vuelve la conexión.", 12, SUAVE, false);
@@ -544,6 +546,12 @@ public class MainActivity extends Activity {
         if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://" + s;
         while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
         return s;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (edServidor != null) prefs.edit().putString("servidor", servidor()).apply();
     }
 
     private void guardarServidor() {
