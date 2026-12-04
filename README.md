@@ -7,6 +7,10 @@ mapa satelital necesita internet.
 > El modelo multiespectral (B4–B8 + NDVI) **no** va en el teléfono: las imágenes del mapa solo traen RGB.
 > Ese modelo se evalúa en Colab y en la app web: <https://github.com/hernanheri/eurosat-cobertura-web>
 
+**Descargar el APK:** <https://github.com/hernanheri/eurosat-cobertura-app/releases/latest>
+
+App web: <https://eurosat-cobertura-web.onrender.com>
+
 ## Qué hace
 
 - **Mapa satelital:** el usuario busca su terreno (arrastrando, con **Mi ubicación** por GPS o escribiendo
