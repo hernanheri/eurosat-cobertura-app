@@ -5,7 +5,7 @@
     "modelo_q.tflite",
     "modelo_base.tflite"
   ],
-  "nombre": "CNN mejorada EuroSAT RGB (10 clases) · PRUEBA LOCAL",
+  "nombre": "CNN mejorada · EuroSAT RGB (10 clases)",
   "clases": [
     "AnnualCrop",
     "Forest",
@@ -35,8 +35,10 @@
   "desviacion": 1.0,
   "umbral": 0.7,
   "metricas": {
-    "exactitud_prueba": 0.8607,
-    "exactitud_base": 0.5286,
-    "nota": "modelos de prueba entrenados fuera de Colab con ~1300 imágenes"
+    "exactitud_prueba": 0.976,
+    "f1_macro_prueba": 0.9754,
+    "exactitud_cnn_base": 0.7521,
+    "exactitud_cnn_mejorada": 0.976,
+    "exactitud_mobilenetv2": 0.9435
   }
 }
